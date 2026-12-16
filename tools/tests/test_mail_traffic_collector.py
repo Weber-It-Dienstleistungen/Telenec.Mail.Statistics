@@ -70,6 +70,31 @@ def analyze(*lines):
 
 
 class MailTrafficSessionTests(unittest.TestCase):
+    def test_reused_id_after_reject_does_not_link_later_non_sasl_qmgr(self):
+        stats = analyze(
+            accepted(second=45),
+            row(49, 200, "A00001: milter-reject: END-OF-MESSAGE", "cleanup"),
+            row(10, 102, "A00001: client=unknown[127.0.0.1]").replace("05:00:", "05:02:"),
+            qmgr(second=10).replace("05:00:", "05:02:"),
+        )
+        self.assertEqual(stats["conflicting_milter_qmgr"], 0)
+        self.assertEqual(stats["milter_rejected_auth"], 1)
+        self.assertEqual(stats["outgoing"], 0)
+
+    def test_conflict_without_new_client_is_still_blocking(self):
+        stats = analyze(accepted(), row(4, 200, "A00001: milter-reject: END-OF-MESSAGE", "cleanup"), qmgr(second=10))
+        self.assertEqual(stats["conflicting_milter_qmgr"], 1)
+        self.assertEqual(stats["outgoing"], 0)
+
+    def test_other_client_id_does_not_cut_off_confirmation(self):
+        stats = analyze(accepted(), row(3, 102, "B00002: client=unknown[127.0.0.1]"), qmgr(second=4))
+        self.assertEqual(stats["outgoing"], 1)
+
+    def test_non_sasl_reuse_cannot_confirm_earlier_unresolved_submission(self):
+        stats = analyze(accepted(), row(3, 102, "A00001: client=unknown[127.0.0.1]"), qmgr(second=3))
+        self.assertEqual(stats["outgoing"], 0)
+        self.assertEqual(stats["unconfirmed_auth"], 1)
+
     def test_proven_data_abort_is_not_counted_as_outgoing_or_unconfirmed(self):
         stats = analyze(connect(), accepted(), lost(), disconnect())
         self.assertEqual(stats["strict_data_aborted_auth"], 1)

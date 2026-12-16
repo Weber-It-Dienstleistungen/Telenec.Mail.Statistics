@@ -397,6 +397,14 @@ def analyze(directory: Path, clock: dt.datetime, timezone: ZoneInfo):
     # interpretiert. Ein naechstes Annahmeereignis derselben ID beendet
     # die Zuordnung zum vorigen Vorgang.
     correlation_window = dt.timedelta(minutes=15)
+    # Auch ein neuer SMTPD-Client ohne auswertbares SASL-Konto
+    # beendet die Zuordnung zur vorherigen Nutzung derselben Queue-ID.
+    client_times = collections.defaultdict(set)
+    for client_events in smtpd_queue_events.values():
+        for client_id, client_at in client_events:
+            if client_id in submissions:
+                client_times[client_id].add(client_at)
+
     for qid, events in submissions.items():
         acceptances = sorted(events, key=lambda entry: (entry[0], entry[1]))
         qmgr_times = queued.get(qid, set())
@@ -410,6 +418,10 @@ def analyze(directory: Path, clock: dt.datetime, timezone: ZoneInfo):
             limit = min(at + correlation_window, end)
             if position + 1 < len(acceptances):
                 limit = min(limit, acceptances[position + 1][0])
+
+            for client_at in client_times[qid]:
+                if at < client_at < limit:
+                    limit = client_at
 
             queued_for_acceptance = any(
                 at <= event_at < limit for event_at in qmgr_times
